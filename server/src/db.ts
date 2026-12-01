@@ -55,6 +55,12 @@ CREATE TABLE IF NOT EXISTS unusual_volume_refresh (
   session_date   TEXT PRIMARY KEY,
   last_refresh   TEXT NOT NULL
 );
+-- One row for the user's watchlist. An empty symbols_json is a real cleared
+-- list; the row stays so a restart does not recreate the default.
+CREATE TABLE IF NOT EXISTS watchlist (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  symbols_json TEXT NOT NULL
+);
 `);
 
 const defaultPortfolio = db.prepare("SELECT id FROM portfolios LIMIT 1").get();

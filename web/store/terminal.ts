@@ -49,6 +49,24 @@ type TerminalState = {
   resetWorkspace: () => void;
 };
 
+/** Must match server/src/watchlistStore.ts DEFAULT_WATCHLIST. */
+export const DEFAULT_WATCHLIST = ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "SPY"];
+
+export const WORKSPACE_STORAGE_KEY = "openterminal-workspace";
+
+type WatchlistListener = (symbols: string[]) => void;
+const watchlistListeners = new Set<WatchlistListener>();
+
+/** Fired only for explicit add/remove, not for hydration or a server apply. */
+export function onWatchlistChange(listener: WatchlistListener): () => void {
+  watchlistListeners.add(listener);
+  return () => watchlistListeners.delete(listener);
+}
+
+function emitWatchlist(symbols: string[]) {
+  for (const listener of watchlistListeners) listener(symbols);
+}
+
 const DEFAULT_WIDGETS: WidgetInstance[] = [
   { id: "w-chart", type: "chart", linked: true },
   { id: "w-quote", type: "quote", linked: true },
@@ -86,11 +104,11 @@ const SIZE_BY_TYPE: Record<WidgetType, { w: number; h: number }> = {
 
 export const useTerminal = create<TerminalState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       activeSymbol: "AAPL",
       widgets: DEFAULT_WIDGETS,
       layout: DEFAULT_LAYOUT,
-      watchlist: ["AAPL", "MSFT", "NVDA", "TSLA", "AMZN", "GOOGL", "META", "SPY"],
+      watchlist: DEFAULT_WATCHLIST,
       commandOpen: false,
       setActiveSymbol: (s) => {
         const sym = normalizeSymbol(s);
@@ -127,19 +145,28 @@ export const useTerminal = create<TerminalState>()(
       addToWatchlist: (s) => {
         const sym = normalizeSymbol(s);
         if (!sym) return;
-        set((st) => ({
-          watchlist: st.watchlist.includes(sym) ? st.watchlist : [...st.watchlist, sym],
-        }));
+        const current = get().watchlist;
+        if (current.includes(sym)) return;
+        const watchlist = [...current, sym];
+        set({ watchlist });
+        emitWatchlist(watchlist);
       },
-      removeFromWatchlist: (s) => set((st) => ({ watchlist: st.watchlist.filter((x) => x !== s) })),
+      removeFromWatchlist: (s) => {
+        const current = get().watchlist;
+        const watchlist = current.filter((x) => x !== s);
+        if (watchlist.length === current.length) return;
+        set({ watchlist });
+        emitWatchlist(watchlist);
+      },
       resetWorkspace: () => set({ widgets: DEFAULT_WIDGETS, layout: DEFAULT_LAYOUT }),
     }),
-    { name: "openterminal-workspace" }
+    { name: WORKSPACE_STORAGE_KEY }
   )
 );
 
 /** Symbol a widget should display: its own, or the active one when linked. */
-export function useWidgetSymbol(widget: WidgetInstance): string {
+export function useWidgetSymbol(widget: WidgetInstance | undefined): string {
   const active = useTerminal((s) => s.activeSymbol);
-  return widget.linked ? active : widget.symbol ?? active;
+  if (!widget || widget.linked) return active;
+  return widget.symbol ?? active;
 }

@@ -38,6 +38,7 @@ No signup. No credit card. No rate‑limited demo tier. Clone it, `npm install`,
 - 🖥️ **Widget-based workspace** — drag, resize, add, and remove panels (`react-grid-layout`); your layout is saved locally and restored on reload
 - ⌘K **global command palette** — instantly search stocks, ETFs, and crypto and jump straight to them
 - 📈 **Professional charting** (via [`lightweight-charts`](https://github.com/tradingview/lightweight-charts)) — candlesticks, bars, line, area, volume, 8 timeframes (1D → MAX), SMA / EMA / VWAP / Bollinger Bands / RSI / MACD, and support/resistance bands (pink support, cyan resistance), each with a live hover legend showing OHLC, volume, and every active indicator's value under your cursor
+- 📋 **Shared watchlist** — the ticker list lives in SQLite (`GET`/`PUT /api/watchlist`), so it follows you across browsers. A browser that already saved a list uploads it on first load when the server is still empty or on the default list. If the API is down, the list already on that browser stays put.
 - 💹 **Quote panel** — last / bid / ask / OHLC, volume, market cap, P/E, EPS, dividend yield, 52‑week range, beta, shares outstanding
 - 📰 **News feed** — aggregated and de‑duplicated from multiple RSS sources, per‑symbol or global
 - 🔎 **Full‑market screener** — filter by sector, market cap, % change, and volume across the entire US equity market, sortable on every column
@@ -144,7 +145,7 @@ Two optional knobs for the assistant, both standard for the Anthropic SDK:
 ### Security defaults
 
 - The API binds to `127.0.0.1` and only accepts browser requests from `http://localhost:3000` by default — nothing else on your network can reach it out of the box.
-- The portfolio and AI endpoints require a shared secret. If you don't set `API_KEY` yourself, the API generates one on first run and saves it to `data/.api-key`; the bundled web app reads that file automatically, so local dev stays zero-config.
+- The portfolio, watchlist, and AI endpoints require a shared secret. If you don't set `API_KEY` yourself, the API generates one on first run and saves it to `data/.api-key`; the bundled web app reads that file automatically, so local dev stays zero-config.
 - To expose this beyond your own machine, set `API_HOST=0.0.0.0`, `API_KEY=<a-strong-secret>` (on both the api and web processes), and `WEB_ORIGIN=<your actual origin>` explicitly. Don't do this without also keeping dependencies patched — see [Known limitations](#known-limitations) below.
 - The `/api/ai` rate limit (10 req/min) keys on `req.ip`. Calls made through the bundled web proxy all arrive from that proxy's own address, so by default every caller sharing it shares one bucket. If you're serving more than one real user through it, set `TRUST_PROXY=1` on the api process **only if** you also run your own reverse proxy in front of the web service that sets `X-Forwarded-For` from the real client and doesn't let visitors set it themselves — otherwise a caller can forge that header to dodge the limit.
 
@@ -156,7 +157,44 @@ Two optional knobs for the assistant, both standard for the Anthropic SDK:
 docker compose up --build
 ```
 
-Portfolio data persists in the `terminal-data` volume (SQLite, WAL mode). Ports are published on `127.0.0.1` only by default; see [Security defaults](#security-defaults) to expose it deliberately.
+Portfolio data and the watchlist persist in the `terminal-data` volume (SQLite, WAL mode). Ports are published on `127.0.0.1` only by default; see [Security defaults](#security-defaults) to expose it deliberately.
+
+<br/>
+
+## Daily watchlist charts
+
+`/chart/AAPL` renders that symbol alone, in the chart widget's default look (6-month candlesticks, volume, and SMA 20), at a fixed size for screenshots. Optional query params: `range` (`1D`, `5D`, `1M`, `6M`, `YTD`, `1Y`, `5Y`, `MAX`), `width`, and `height` (pixels, default 1280×720). When the candles are on screen the page sets `data-chart-ready="true"` on `#chart-capture` and `window.__OPENTERMINAL_CHART__` (`lastClose`, `changePct`). `changePct` is the quote's day change when the quote loads, otherwise the last bar versus the one before it.
+
+```
+http://localhost:3000/chart/AAPL
+http://localhost:3000/chart/AAPL?range=1Y&width=1600&height=900
+```
+
+To save one PNG per watchlist ticker with the Chrome already installed on the machine (this does not download a Playwright browser):
+
+```bash
+npm start
+# second terminal, from the repo root, once the UI answers on port 3000
+npm run charts
+```
+
+```bash
+npm run charts -- --base http://localhost:3000 --out output/watchlist-charts --range 6M --width 1280 --height 720
+```
+
+| Variable | Flag | Default | Notes |
+|---|---|---|---|
+| `BASE_URL` | `--base` | `http://localhost:3000` | Web app origin. The script loads `/chart/...` and `GET /api/watchlist` from here. |
+| `OUTPUT_DIR` | `--out` | `output/watchlist-charts` | One PNG per ticker plus `summary.json` |
+| `CHART_RANGE` | `--range` | `6M` | Same ranges as the chart page |
+| `CHART_WIDTH` | `--width` | `1280` | |
+| `CHART_HEIGHT` | `--height` | `720` | |
+| `API_KEY` | `--api-key` | `data/.api-key` | Only needed when `--base` points at the API port directly. The web app's `/api` proxy attaches the key itself. |
+| `API_KEY_FILE` | | `data/.api-key` | |
+| `CHROME_PATH` | | | Chrome executable, if it isn't on the default path |
+| `CHROME_NO_SANDBOX` | | | Set to `1` to pass `--no-sandbox` (Linux containers). A failed launch on Linux retries once with that flag. |
+
+`summary.json` lists each ticker's `lastClose` and `changePct`. The process exits non-zero if any chart fails to render. Requires Google Chrome and Node 22. `playwright-core` is a dependency; it does not install a browser.
 
 <br/>
 
@@ -178,9 +216,10 @@ Portfolio data persists in the `terminal-data` volume (SQLite, WAL mode). Ports 
 ├── server/                  # Express + TypeScript API
 │   └── src/
 │       ├── providers/       # nasdaq, tradingview, yahoo, stooq, fred, econcalendar, coingecko, binance, news
-│       ├── routes/          # market, portfolio, ai
+│       ├── routes/          # market, portfolio, watchlist, ai
 │       ├── cache.ts         # TTL cache with stale-while-revalidate fallback
 │       └── db.ts            # SQLite (better-sqlite3, WAL)
+├── scripts/watchlist-charts.mjs  # headless Chrome screenshots of /chart/[symbol]
 └── web/                      # Next.js 15 + React 19 + Tailwind 4
     ├── components/           # TopBar, Sidebar, Workspace, CommandPalette
     ├── components/widgets/   # Chart, Quote, Watchlist, News, Screener, Heatmap, Crypto, Options, Macro, Portfolio, Calendar, AI

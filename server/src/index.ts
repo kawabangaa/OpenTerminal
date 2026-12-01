@@ -4,6 +4,7 @@ import { marketRouter } from "./routes/market.js";
 import { portfolioRouter } from "./routes/portfolio.js";
 import { aiRouter } from "./routes/ai.js";
 import { unusualVolumeRouter } from "./routes/unusualVolume.js";
+import { watchlistRouter } from "./routes/watchlist.js";
 import { allStats } from "./providers/registry.js";
 import { requireApiKey } from "./auth.js";
 import { rateLimit } from "./rateLimit.js";
@@ -33,6 +34,15 @@ app.use(express.json());
 
 // Registered before the /api market mount so this prefix is not swallowed by it.
 app.use("/api/unusual-volume", rateLimit({ windowMs: 60_000, max: 240 }), unusualVolumeRouter);
+
+// Saved watchlist. Same shared secret as portfolios: the Next proxy attaches
+// X-Api-Key server-side, so the browser never sees it.
+app.use(
+  "/api/watchlist",
+  rateLimit({ windowMs: 60_000, max: 240 }),
+  requireApiKey,
+  watchlistRouter
+);
 
 // No API key here by design (market.ts routes proxy free, keyless public data),
 // but still bounded per-IP: unlike /api/ai and /api/portfolios, an unauthenticated
