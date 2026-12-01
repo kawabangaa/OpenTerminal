@@ -11,3 +11,7 @@ out/
 # Database
 data/*.db*
 data/.api-key
+
+# Watchlist chart screenshots (npm run charts)
+output/
+.eslintcache

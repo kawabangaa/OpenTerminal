@@ -4,6 +4,16 @@
 // so dot-only values like ".." can't act as path segments.
 const SYMBOL_RE = /^(?=.*[A-Z0-9])[A-Z0-9.\-^=&]{1,20}$/;
 
+/** Route params may arrive still percent-encoded (`%5EGSPC`). A second decode of an
+ * already-decoded ticker is a no-op because symbols don't contain `%`. */
+export function decodeRouteParam(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 /** Uppercases and trims free-text ticker input; null when it isn't a plausible symbol. */
 export function normalizeSymbol(raw: string): string | null {
   const s = raw.trim().toUpperCase();

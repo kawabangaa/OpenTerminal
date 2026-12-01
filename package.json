@@ -1,7 +1,10 @@
 {
   "name": "openterminal",
   "private": true,
-  "workspaces": ["server", "web"],
+  "workspaces": [
+    "server",
+    "web"
+  ],
   "overrides": {
     "qs": "^6.16.0"
   },
@@ -10,9 +13,13 @@
     "build": "npm run build -w server && npm run build -w web",
     "start": "concurrently -n api,web \"npm run start -w server\" \"npm run start -w web\"",
     "test": "npm run test -w server",
-    "lint": "npm run lint -w web"
+    "lint": "npm run lint -w web",
+    "charts": "node scripts/watchlist-charts.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
+  },
+  "dependencies": {
+    "playwright-core": "^1.65.2"
   }
 }

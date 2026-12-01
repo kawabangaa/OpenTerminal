@@ -5,11 +5,16 @@ import TopBar from "./TopBar";
 import Sidebar from "./Sidebar";
 import Workspace from "./Workspace";
 import CommandPalette from "./CommandPalette";
+import { startWatchlistSync } from "../lib/watchlistSync";
 import { useTerminal } from "../store/terminal";
 
 export default function Terminal() {
   const setCommandOpen = useTerminal((s) => s.setCommandOpen);
   const addWidget = useTerminal((s) => s.addWidget);
+
+  useEffect(() => {
+    startWatchlistSync();
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

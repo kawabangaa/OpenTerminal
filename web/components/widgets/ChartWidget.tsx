@@ -17,10 +17,11 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { apiGet, fmt, fmtBig, type Candle, type SrLevel, type SrResult } from "../../lib/api";
+import { CHART_RANGES, type ChartRange } from "../../lib/chartRanges";
 import { sma, ema, vwap, rsi, macd, bollinger, type Point } from "../../lib/indicators";
 import { useWidgetSymbol, type WidgetInstance } from "../../store/terminal";
 
-const RANGES = ["1D", "5D", "1M", "6M", "YTD", "1Y", "5Y", "MAX"] as const;
+const RANGES = CHART_RANGES;
 const CHART_TYPES = ["candles", "bars", "line", "area"] as const;
 const INDICATORS = ["SMA20", "SMA50", "SMA200", "EMA20", "VWAP", "BOLL", "RSI", "MACD", "SR"] as const;
 
@@ -48,7 +49,14 @@ function drawSrLevels(series: ISeriesApi<SeriesType>, levels: SrLevel[]): IPrice
   return lines;
 }
 
-type Range = (typeof RANGES)[number];
+type Range = ChartRange;
+
+export type ChartReadyInfo = {
+  lastClose: number;
+  /** Last bar vs the prior bar, in percent points. Null when there is no prior bar. */
+  changePct: number | null;
+  bars: number;
+};
 type ChartType = (typeof CHART_TYPES)[number];
 type Indicator = (typeof INDICATORS)[number];
 
@@ -60,19 +68,43 @@ const INDICATOR_COLOR: Record<string, string> = {
   VWAP: "#80cbc4", RSI: "#ff9900", BOLL: "#ff9900", MACD: "#4fc3f7",
 };
 
-export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
-  const symbol = useWidgetSymbol(widget);
-  const [range, setRange] = useState<Range>("6M");
+export default function ChartWidget({
+  widget,
+  symbol: symbolOverride,
+  initialRange = "6M",
+  hideControls = false,
+  screenshot = false,
+  onReady,
+  onError,
+}: {
+  widget?: WidgetInstance;
+  /** Standalone chart page: draw this symbol instead of the workspace selection. */
+  symbol?: string;
+  initialRange?: Range;
+  /** Hide the range / type / indicator buttons. The workspace chart leaves these on. */
+  hideControls?: boolean;
+  /** One-shot fetch used by the screenshot page. */
+  screenshot?: boolean;
+  onReady?: (info: ChartReadyInfo) => void;
+  onError?: (message: string) => void;
+}) {
+  const storeSymbol = useWidgetSymbol(widget);
+  const symbol = symbolOverride ?? storeSymbol;
+  const [range, setRange] = useState<Range>(initialRange);
   const [chartType, setChartType] = useState<ChartType>("candles");
   const [active, setActive] = useState<Set<Indicator>>(new Set(["SMA20"]));
   const [legend, setLegend] = useState<Candle | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const onReadyRef = useRef(onReady);
+  const onErrorRef = useRef(onError);
+  onReadyRef.current = onReady;
+  onErrorRef.current = onError;
 
-  const { data: candles, error } = useQuery({
+  const { data: candles, error, isError } = useQuery({
     queryKey: ["history", symbol, range],
     queryFn: () => apiGet<Candle[]>(`/api/history/${encodeURIComponent(symbol)}?range=${range}`),
-    refetchInterval: range === "1D" ? 8_000 : 60_000,
+    refetchInterval: screenshot ? false : range === "1D" ? 8_000 : 60_000,
   });
 
   const srOn = active.has("SR");
@@ -182,6 +214,14 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
   }, [candles]);
 
   useEffect(() => {
+    if (isError) {
+      onErrorRef.current?.((error as Error).message);
+      return;
+    }
+    if (candles && candles.length === 0) onErrorRef.current?.("no candles");
+  }, [isError, error, candles]);
+
+  useEffect(() => {
     const el = containerRef.current;
     if (!el || !candles || candles.length === 0) return;
 
@@ -272,7 +312,22 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
     });
 
     chart.timeScale().fitContent();
+
+    // lightweight-charts paints on the next frame. A second frame lets that draw land
+    // before a headless browser treats the chart as ready to capture.
+    let innerFrame = 0;
+    const outerFrame = requestAnimationFrame(() => {
+      innerFrame = requestAnimationFrame(() => {
+        const last = candles[candles.length - 1];
+        const prev = candles.length > 1 ? candles[candles.length - 2] : null;
+        const changePct = prev && prev.close !== 0 ? ((last.close - prev.close) / prev.close) * 100 : null;
+        onReadyRef.current?.({ lastClose: last.close, changePct, bars: candles.length });
+      });
+    });
+
     return () => {
+      cancelAnimationFrame(outerFrame);
+      cancelAnimationFrame(innerFrame);
       chart.remove();
       chartRef.current = null;
     };
@@ -288,7 +343,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex gap-1 p-1 flex-wrap shrink-0">
+      {!hideControls && <div className="flex gap-1 p-1 flex-wrap shrink-0">
         {RANGES.map((r) => (
           <button key={r} className={`term-btn ${range === r ? "active" : ""}`} onClick={() => setRange(r)}>
             {r}
@@ -306,7 +361,7 @@ export default function ChartWidget({ widget }: { widget: WidgetInstance }) {
             {ind === "SR" ? "S/R" : ind}
           </button>
         ))}
-      </div>
+      </div>}
       {error && <div className="p-2 down">Error: {(error as Error).message}</div>}
       <div className="relative flex-1 min-h-0">
         {legend && (
